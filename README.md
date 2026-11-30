@@ -26,6 +26,7 @@ temporal sin fuga de información, probabilidades calibradas y comparación cont
 - [x] Web con FastAPI + Jinja2: ficha de equipo y predictor de partido (con selector de equipos)
 - [x] Registro de experimentos con MLflow (opcional, `--track`)
 - [x] Actualización diaria: una GitHub Action guarda las predicciones en `data/live_predictions.csv`
+- [x] Despliegue público en Render (plan gratuito, Docker)
 - [ ] PostgreSQL (solo si el registro crece lo bastante para justificarlo)
 
 ## 📊 Datos
@@ -206,6 +207,14 @@ como harían los partidos futuros. Esas filas quedan marcadas con `mode = replay
 `report` incluye además la diferencia de log-loss modelo − mercado con un intervalo de confianza
 del 95 % (bootstrap sobre partidos), global, por división y por modelo usado. Si el intervalo
 contiene el 0, la diferencia no se distingue del ruido con esa muestra.
+
+### 🌍 Despliegue (Render)
+
+`render.yaml` describe el servicio. En <https://render.com>: *New → Blueprint*, conecta este
+repositorio y confirma; Render construye el `Dockerfile` y publica una URL pública. El plan
+gratuito no tiene disco persistente y se duerme tras un rato sin visitas, así que la web arranca
+con `--refresh`: descarga resultados y calendario antes de empezar (tarda alrededor de un
+minuto la primera vez que se despierta) y usa la variable `PORT` que fija Render.
 
 ### ⏰ Registro diario automático
 
