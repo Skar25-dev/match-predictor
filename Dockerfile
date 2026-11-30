@@ -11,6 +11,8 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY matchpredictor ./matchpredictor
+# Registro de predicciones (lo actualiza a diario una GitHub Action; cada commit redespliega)
+COPY data/live_predictions.csv ./data/live_predictions.csv
 RUN mkdir -p data/raw
 
 EXPOSE 8000

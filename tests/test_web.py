@@ -338,3 +338,176 @@ def test_empty_calendar_is_explained_differently_from_an_empty_filter(fixtures_s
     assert "no tiene partidos pendientes" in page
     assert "No hay calendario cargado" not in page
     assert "Filtrar" not in page
+
+
+# --- Página del registro -----------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def log_setup():
+    from matchpredictor.evaluation.predictions_log import replay
+
+    raw = add_shots(synthetic_raw_two_divisions())
+    since = raw["date"].sort_values().iloc[len(raw) * 7 // 10].date().isoformat()
+    return raw, replay(raw, since)
+
+
+def test_log_page_shows_summary_chart_and_recent_matches(log_setup):
+    raw, log = log_setup
+    web = TestClient(create_app(PredictorService(raw), prediction_log=log))
+
+    page = " ".join(web.get("/registro").text.split())
+
+    for text in (
+        "Registro de predicciones",
+        "log-loss del modelo",
+        "Calibración",
+        "<svg",
+        "<circle",
+    ):
+        assert text in page
+    assert "Últimos partidos" in page and "Dio al resultado" in page
+    assert str(len(log)) in page
+    assert "Solo hay" not in page  # más de 100 partidos: sin aviso de muestra pequeña
+
+
+def test_log_page_warns_about_small_samples(log_setup):
+    raw, log = log_setup
+    web = TestClient(create_app(PredictorService(raw), prediction_log=log.head(20)))
+
+    assert "Solo hay 20 partidos" in " ".join(web.get("/registro").text.split())
+
+
+def test_log_page_without_a_log_or_without_results(log_setup):
+    raw, _ = log_setup
+    service = PredictorService(raw)
+
+    missing = TestClient(create_app(service)).get("/registro").text
+    pending = TestClient(create_app(service, fixtures=None, prediction_log=_pending_log(raw)))
+
+    assert "No hay registro cargado" in missing
+    assert "Aún no hay partidos con resultado" in pending.get("/registro").text
+    assert TestClient(create_app(service)).get("/api/registro").json()["settled"] == 0
+
+
+def _pending_log(raw):
+    from matchpredictor.evaluation.predictions_log import entries_to_log
+    from tests.synthetic import synthetic_fixtures
+
+    service = PredictorService(raw)
+    return entries_to_log(service.predict_fixtures(synthetic_fixtures(raw)), "2030-01-01")
+
+
+def test_log_api_returns_the_summary(log_setup):
+    raw, log = log_setup
+    web = TestClient(create_app(PredictorService(raw), prediction_log=log))
+
+    data = web.get("/api/registro").json()
+
+    assert data["settled"] == len(log) and data["gap"]["difference"] > -1
+    assert len(data["recent"]) == 15 and data["calibration"]
+
+
+def test_log_page_escapes_team_names(log_setup):
+    raw, log = log_setup
+    evil = log.copy()
+    evil.loc[evil.index[-1], "home_team"] = "<script>alert(1)</script>"
+    web = TestClient(create_app(PredictorService(raw), prediction_log=evil))
+
+    page = web.get("/registro").text
+
+    assert "<script>alert" not in page
+
+
+def test_entrypoint_loads_only_live_rows_of_the_log(tmp_path, monkeypatch, log_setup):
+    import uvicorn
+
+    from matchpredictor.web.__main__ import main
+
+    raw, log = log_setup
+    write_as_csvs(raw, tmp_path)
+    mixed = tmp_path.parent / f"{tmp_path.name}_log.csv"
+    pd.concat([log.head(30), log.tail(10).assign(mode="live")]).to_csv(mixed, index=False)
+    started = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.update(app=app))
+
+    main(["--data", str(tmp_path), "--log", str(mixed), "--fixtures", str(tmp_path / "x.csv")])
+
+    data = TestClient(started["app"]).get("/api/registro").json()
+    assert data["total"] == 10  # las 30 filas "replay" no se muestran
+
+
+def test_nav_links_to_the_log_page(client):
+    assert 'href="/registro"' in client.get("/").text
+
+
+def _crafted_log(raw, model_on_result, market_on_result, n=150):
+    """Registro con probabilidades inventadas: cada fuente da una probabilidad fija al resultado."""
+    played = raw.iloc[:n]
+
+    def probs(on_result):
+        other = (1 - on_result) / 2
+        return [[on_result if r == o else other for o in ("H", "D", "A")] for r in played["result"]]
+
+    model, market = probs(model_on_result), probs(market_on_result)
+    return pd.DataFrame(
+        {
+            "made_on": "2026-01-01",
+            "mode": "live",
+            "division": played["division"].to_numpy(),
+            "date": played["date"].dt.date.astype(str).to_numpy(),
+            "home_team": played["home_team"].to_numpy(),
+            "away_team": played["away_team"].to_numpy(),
+            "model": "elo_sot",
+            "p_home": [m[0] for m in model],
+            "p_draw": [m[1] for m in model],
+            "p_away": [m[2] for m in model],
+            "market_source": "avg",
+            "m_home": [m[0] for m in market],
+            "m_draw": [m[1] for m in market],
+            "m_away": [m[2] for m in market],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_p", "market_p", "expected"),
+    [
+        (0.4, 0.8, "El modelo es peor que el mercado"),
+        (0.8, 0.4, "El modelo es mejor que el mercado"),
+        (0.6, 0.6, "no se distingue entre el modelo y el mercado"),
+    ],
+)
+def test_log_page_interprets_the_interval(log_setup, model_p, market_p, expected):
+    raw, _ = log_setup
+    log = _crafted_log(raw, model_p, market_p)
+
+    page = " ".join(
+        TestClient(create_app(PredictorService(raw), prediction_log=log))
+        .get("/registro")
+        .text.split()
+    )
+
+    assert expected in page
+    for other in ("El modelo es peor", "El modelo es mejor", "no se distingue"):
+        assert (other in page) == (other in expected)
+
+
+def test_calibration_chart_puts_perfect_predictions_on_the_diagonal():
+    from matchpredictor.web.app import _calibration_chart
+
+    rows = [
+        {"predictor": "modelo", "bin": 5, "predicted": 0.55, "observed": 0.55, "n": 40},
+        {"predictor": "modelo", "bin": 8, "predicted": 0.85, "observed": 0.5, "n": 40},
+        {"predictor": "mercado", "bin": 1, "predicted": 0.15, "observed": 0.15, "n": 9},
+    ]
+
+    chart = _calibration_chart(rows)
+    on_line, below, market = chart["series"]["modelo"] + chart["series"]["mercado"]
+    diag = chart["diagonal"]
+    slope = (diag["y2"] - diag["y1"]) / (diag["x2"] - diag["x1"])
+
+    assert on_line["y"] == pytest.approx(diag["y1"] + slope * (on_line["x"] - diag["x1"]), abs=0.1)
+    assert market["y"] == pytest.approx(diag["y1"] + slope * (market["x"] - diag["x1"]), abs=0.1)
+    assert below["y"] > diag["y1"] + slope * (
+        below["x"] - diag["x1"]
+    )  # por debajo (y crece hacia abajo)
+    assert diag["y1"] > diag["y2"]  # la diagonal sube hacia la derecha

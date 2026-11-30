@@ -9,7 +9,8 @@ __pycache__/
 .ruff_cache/
 .idea/
 .vscode/
-data/
+data/*
+!data/live_predictions.csv
 models/
 mlruns/
 tests/

@@ -50,6 +50,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="calendario de próximos partidos (python -m matchpredictor.data.download --fixtures)",
     )
     parser.add_argument(
+        "--log",
+        default="data/live_predictions.csv",
+        help="registro de predicciones (python -m matchpredictor.evaluation.predictions_log)",
+    )
+    parser.add_argument(
         "--division-offset",
         type=float,
         default=0.0,
@@ -72,8 +77,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Calendario: {len(fixtures)} partidos de {args.fixtures}")
     else:
         print(f"Sin calendario ({args.fixtures} no existe): la página Jornada quedará vacía")
+    prediction_log = None
+    if Path(args.log).exists():
+        from matchpredictor.evaluation.predictions_log import read_log
+
+        full_log = read_log(args.log)
+        prediction_log = full_log[full_log["mode"] == "live"]
+        print(f"Registro: {len(prediction_log)} predicciones de {args.log}")
+    else:
+        print(f"Sin registro ({args.log} no existe): la página Registro quedará vacía")
     print(f"Listo: temporada más reciente {service.latest_season}. http://{args.host}:{args.port}")
-    uvicorn.run(create_app(service, fixtures), host=args.host, port=args.port, log_level="info")
+    uvicorn.run(
+        create_app(service, fixtures, prediction_log=prediction_log),
+        host=args.host,
+        port=args.port,
+        log_level="info",
+    )
     return 0
 
 

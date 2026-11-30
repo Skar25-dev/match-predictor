@@ -275,3 +275,101 @@ def test_gap_interval_matches_the_normal_approximation():
 
     assert row["ic95_bajo"] == pytest.approx(diff.mean() - half, abs=0.15 * half)
     assert row["ic95_alto"] == pytest.approx(diff.mean() + half, abs=0.15 * half)
+
+
+# --- Calibración y resumen -------------------------------------------------------------------
+def _calib_settled():
+    # 10 partidos donde el modelo dice 0,8 / 0,1 / 0,1 y el local gana 8 de 10
+    rows = []
+    for i in range(10):
+        rows.append(
+            {
+                "result": "H" if i < 8 else "A",
+                "p_home": 0.8,
+                "p_draw": 0.1,
+                "p_away": 0.1,
+                "m_home": 0.5,
+                "m_draw": 0.3,
+                "m_away": 0.2,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def test_calibration_compares_what_was_said_with_what_happened():
+    table = plog.calibration_table(_calib_settled())
+    model = table[table["predictor"] == "modelo"].set_index("bin")
+
+    # tramo 0,8-0,9: lo dicho (0,8) pasó 8 de 10 veces
+    assert model.loc[8, "predicted"] == pytest.approx(0.8) and model.loc[8, "observed"] == 0.8
+    assert model.loc[8, "n"] == 10
+    # tramo 0,1-0,2: empates y visitantes con 0,1: pasó 2 de 20 (los 2 visitantes)
+    assert model.loc[1, "predicted"] == pytest.approx(0.1) and model.loc[1, "n"] == 20
+    assert model.loc[1, "observed"] == pytest.approx(2 / 20)
+    assert model["n"].sum() == 30  # tres puntos por partido
+
+
+def test_calibration_puts_probability_one_in_the_last_bin_and_ignores_matches_without_odds():
+    settled = _calib_settled().iloc[:2].copy()
+    settled["p_home"], settled["p_draw"], settled["p_away"] = 1.0, 0.0, 0.0
+    no_odds = settled.assign(m_home=None, m_draw=None, m_away=None)
+
+    table = plog.calibration_table(pd.concat([settled, no_odds], ignore_index=True), n_bins=10)
+    model = table[table["predictor"] == "modelo"]
+
+    assert model["n"].sum() == 6  # solo los 2 partidos con cuotas
+    assert model[model["bin"] == 9]["n"].iloc[0] == 2  # 1,0 cae en el último tramo
+
+
+def test_summarize_counts_pending_and_lists_recent_matches_newest_first(raw):
+    played = raw.iloc[[5, 400, 800]]  # tres fechas distintas
+    assert played["date"].nunique() == 3
+    log = plog.entries_to_log([], "2030-01-01")
+    rows = pd.DataFrame(
+        {
+            "made_on": "2026-01-01",
+            "mode": "live",
+            "division": played["division"].to_numpy(),
+            "date": played["date"].dt.date.astype(str).to_numpy(),
+            "home_team": played["home_team"].to_numpy(),
+            "away_team": played["away_team"].to_numpy(),
+            "model": "elo_sot",
+            "p_home": 0.5,
+            "p_draw": 0.3,
+            "p_away": 0.2,
+            "market_source": "avg",
+            "m_home": 0.4,
+            "m_draw": 0.3,
+            "m_away": 0.3,
+        }
+    )
+    pending = _live_log(raw)
+    log = pd.concat([log, rows, pending], ignore_index=True)
+
+    summary = plog.summarize(log, raw, recent=2)
+
+    assert summary["total"] == 3 + len(pending)
+    assert summary["settled"] == 3 and summary["pending"] == len(pending)
+    assert summary["comparable"] == 3 and summary["gap"]["difference"] == pytest.approx(
+        summary["gap"]["model"] - summary["gap"]["market"]
+    )
+    assert len(summary["recent"]) == 2
+    dates = [m["date"] for m in summary["recent"]]
+    assert dates == sorted(dates, reverse=True)
+    assert dates[0] == played["date"].max().date().isoformat()
+    first = summary["recent"][0]
+    assert first["model_on_result"] == {"H": 0.5, "D": 0.3, "A": 0.2}[first["result"]]
+    assert first["market_on_result"] == {"H": 0.4, "D": 0.3, "A": 0.3}[first["result"]]
+    row = raw[
+        (raw["home_team"] == first["home"])
+        & (raw["away_team"] == first["away"])
+        & (raw["date"].dt.date.astype(str) == first["date"])
+    ].iloc[0]
+    assert first["score"] == f"{row['home_goals']}-{row['away_goals']}"
+
+
+def test_summarize_with_nothing_settled(raw):
+    summary = plog.summarize(_live_log(raw), raw)
+
+    assert summary["settled"] == 0 and summary["gap"] is None and summary["recent"] == []
+    assert summary["pending"] == len(_live_log(raw))

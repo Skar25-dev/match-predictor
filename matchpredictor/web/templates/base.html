@@ -22,7 +22,8 @@
            font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     main, header .inner { max-width: 880px; margin: 0 auto; padding: 0 16px; }
     header { background: var(--card); border-bottom: 1px solid var(--line); }
-    header .inner { display: flex; gap: 20px; align-items: center; height: 56px; }
+    header .inner { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center;
+                    min-height: 56px; padding-top: 8px; padding-bottom: 8px; }
     header a { color: var(--text); text-decoration: none; }
     header .brand { font-weight: 700; }
     header nav a { color: var(--muted); margin-right: 14px; }
@@ -40,7 +41,7 @@
              cursor: pointer; font-weight: 600; }
     table { width: 100%; border-collapse: collapse; font-size: .92rem; }
     th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); }
-    th:first-child, td:first-child { text-align: left; }
+    th:first-child, td:first-child, th.l { text-align: left; }
     th { color: var(--muted); font-weight: 600; }
     .badge { display: inline-block; font-size: .78rem; padding: 2px 9px; border-radius: 99px;
              border: 1px solid var(--line); color: var(--muted); }
@@ -69,7 +70,7 @@
 <body>
 <header><div class="inner">
   <a class="brand" href="/">⚽ Match Predictor</a>
-  <nav><a href="/">Equipos</a><a href="/fixtures">Jornada</a><a href="/predict">Predictor</a></nav>
+  <nav><a href="/">Equipos</a><a href="/fixtures">Jornada</a><a href="/registro">Registro</a><a href="/predict">Predictor</a></nav>
 </div></header>
 <main>
   {% block content %}{% endblock %}
