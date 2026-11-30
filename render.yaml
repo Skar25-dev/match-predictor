@@ -1,0 +1,12 @@
+# Despliegue en Render (plan gratuito): https://render.com -> New -> Blueprint -> este repositorio.
+# El disco del plan gratuito no es persistente: al arrancar la web descarga los datos
+# (--refresh), tarda alrededor de un minuto y después responde al instante.
+services:
+  - type: web
+    name: match-predictor
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m matchpredictor.web --data data/raw --host 0.0.0.0 --refresh
+    healthCheckPath: /health
+    autoDeploy: true
