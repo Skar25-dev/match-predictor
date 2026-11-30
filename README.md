@@ -163,10 +163,12 @@ python -m matchpredictor.web --data data/raw --division-offset -30   # ajuste en
   últimos partidos y recorrido por temporadas (ascensos y descensos).
 - `/predict?home=Sevilla&away=Cadiz`: probabilidades 1X2 y cuotas justas. Si los equipos no
   juegan en la misma división, se avisa de que el partido es hipotético.
+- `/registro`: predicciones guardadas antes de cada partido frente al resultado y al mercado,
+  con la diferencia de log-loss y su intervalo, un gráfico de calibración y los últimos partidos.
 - `/fixtures`: próxima jornada con las probabilidades del modelo junto a las del mercado
   (filtros `division` y `team`). Avisa si el calendario está desfasado.
 - API JSON: `/api/teams`, `/api/team/<equipo>`, `/api/predict?home=..&away=..`,
-  `/api/fixtures`, `/health` y
+  `/api/fixtures`, `/api/registro`, `/health` y
   documentación interactiva en `/api/docs`.
 
 Al arrancar carga los CSV y entrena el modelo una vez; después responde al instante.
@@ -225,7 +227,8 @@ minuto la primera vez que se despierta) y usa la variable `PORT` que fija Render
 
 `.github/workflows/record.yml` se ejecuta cada día (y a mano desde la pestaña *Actions*):
 descarga resultados y calendario, guarda las predicciones de los partidos aún sin jugar y
-commitea `data/live_predictions.csv`. Como `record` nunca reescribe un partido ya registrado,
+commitea `data/live_predictions.csv`, que la web muestra en `/registro` (la imagen Docker lo
+incluye, así que cada commit del registro redespliega la demo). Como `record` nunca reescribe un partido ya registrado,
 cada predicción queda fijada con la información disponible el primer día que apareció en el
 calendario. El resumen de cada ejecución muestra la comparación con el mercado. GitHub
 desactiva las ejecuciones programadas tras 60 días sin actividad en el repositorio.

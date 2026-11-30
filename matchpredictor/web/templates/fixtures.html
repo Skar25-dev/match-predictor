@@ -49,7 +49,7 @@ python -m matchpredictor.web --data data/raw --fixtures data/fixtures.csv</pre>
   {% if entries %}
   <div class="card scroll">
     <table>
-      <tr><th>Fecha</th><th>Hora*</th><th>Partido</th><th>Modelo<br><small>1 / X / 2 (%)</small></th>
+      <tr><th>Fecha</th><th>Hora*</th><th class="l">Partido</th><th>Modelo<br><small>1 / X / 2 (%)</small></th>
           <th>Mercado**<br><small>1 / X / 2 (%)</small></th><th>Mayor diferencia</th></tr>
       {% for e in entries %}
       <tr class="{% if e.date < today %}past{% endif %}">

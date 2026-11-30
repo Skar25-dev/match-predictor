@@ -175,6 +175,104 @@ def gap_table(
     return pd.DataFrame(rows)
 
 
+def calibration_table(settled: pd.DataFrame, n_bins: int = 10) -> pd.DataFrame:
+    """Calibración del modelo y del mercado: probabilidad dicha frente a frecuencia observada.
+
+    Cada partido aporta tres puntos (local, empate, visitante): la probabilidad asignada y si
+    ese resultado ocurrió. Se agrupan en ``n_bins`` tramos iguales de probabilidad y, en cada
+    uno, se compara la media de lo dicho con la frecuencia con que pasó. Una predicción bien
+    calibrada tiene ambas casi iguales. Devuelve ``predictor``, ``bin``, ``predicted``,
+    ``observed`` y ``n``.
+    """
+    comparable = settled.dropna(subset=["m_home", "m_draw", "m_away"])
+    edges = np.linspace(0, 1, n_bins + 1)
+    rows = []
+    sources = {
+        "modelo": ["p_home", "p_draw", "p_away"],
+        "mercado": ["m_home", "m_draw", "m_away"],
+    }
+    for name, columns in sources.items():
+        probs = comparable[columns].to_numpy(dtype=float)
+        hits = np.column_stack([(comparable["result"] == o).to_numpy() for o in ("H", "D", "A")])
+        flat_p, flat_hit = probs.ravel(), hits.ravel().astype(float)
+        which = np.clip(np.digitize(flat_p, edges[1:-1]), 0, n_bins - 1)
+        for index in range(n_bins):
+            chosen = which == index
+            if chosen.any():
+                rows.append(
+                    {
+                        "predictor": name,
+                        "bin": index,
+                        "predicted": float(flat_p[chosen].mean()),
+                        "observed": float(flat_hit[chosen].mean()),
+                        "n": int(chosen.sum()),
+                    }
+                )
+    return pd.DataFrame(rows, columns=["predictor", "bin", "predicted", "observed", "n"])
+
+
+def summarize(log: pd.DataFrame, raw: pd.DataFrame, recent: int = 15) -> dict:
+    """Resumen del registro para la web: totales, diferencia con el mercado y últimos partidos."""
+    settled = settle(log, raw)
+    comparable = settled.dropna(subset=["m_home", "m_draw", "m_away"])
+    summary: dict = {
+        "total": len(log),
+        "settled": len(settled),
+        "pending": len(log) - len(settled),
+        "comparable": len(comparable),
+        "gap": None,
+        "calibration": [],
+        "recent": [],
+        "first_date": None,
+        "last_date": None,
+    }
+    if settled.empty:
+        return summary
+    summary["first_date"], summary["last_date"] = settled["date"].min(), settled["date"].max()
+    if not comparable.empty:
+        row = gap_table(comparable).iloc[0]
+        summary["gap"] = {
+            "model": float(row["modelo"]),
+            "market": float(row["mercado"]),
+            "difference": float(row["diferencia"]),
+            "low": float(row["ic95_bajo"]),
+            "high": float(row["ic95_alto"]),
+        }
+        summary["calibration"] = calibration_table(comparable).to_dict("records")
+    column = {"H": "p_home", "D": "p_draw", "A": "p_away"}
+    market_column = {"H": "m_home", "D": "m_draw", "A": "m_away"}
+    for _, match in (
+        settled.sort_values("date", ascending=False, kind="stable").head(recent).iterrows()
+    ):
+        outcome = match["result"]
+        has_market = pd.notna(match["m_home"])
+        summary["recent"].append(
+            {
+                "date": match["date"],
+                "division": match["division"],
+                "home": match["home_team"],
+                "away": match["away_team"],
+                "score": f"{int(match['home_goals'])}-{int(match['away_goals'])}",
+                "result": outcome,
+                "model": {
+                    k: float(match[c])
+                    for k, c in zip(("home", "draw", "away"), PROB_COLUMNS, strict=True)
+                },
+                "market": {
+                    k: float(match[c])
+                    for k, c in zip(
+                        ("home", "draw", "away"), ("m_home", "m_draw", "m_away"), strict=True
+                    )
+                }
+                if has_market
+                else None,
+                "model_on_result": float(match[column[outcome]]),
+                "market_on_result": float(match[market_column[outcome]]) if has_market else None,
+            }
+        )
+    return summary
+
+
 def replay(raw: pd.DataFrame, since: str, step_days: int = 7) -> pd.DataFrame:
     """Predicciones de los partidos jugados desde ``since`` sin usar información posterior.
 

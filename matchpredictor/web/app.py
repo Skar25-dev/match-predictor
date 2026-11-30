@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from matchpredictor.analysis import UnknownTeamError
+from matchpredictor.evaluation.predictions_log import summarize
 from matchpredictor.names import display_name, division_name
 from matchpredictor.service import PredictorService
 
@@ -61,12 +62,50 @@ def _decimal(value: float, places: int = 2) -> str:
     return f"{value:.{places}f}".replace(".", ",")
 
 
+_CHART_SIZE, _CHART_PAD = 320, 44
+
+
+def _calibration_chart(rows: list[dict]) -> dict:
+    """Coordenadas SVG del gráfico de calibración (x: probabilidad dicha, y: frecuencia real)."""
+    inner = _CHART_SIZE - 2 * _CHART_PAD
+
+    def x(value: float) -> float:
+        return round(_CHART_PAD + value * inner, 1)
+
+    def y(value: float) -> float:
+        return round(_CHART_SIZE - _CHART_PAD - value * inner, 1)
+
+    series: dict[str, list[dict]] = {"modelo": [], "mercado": []}
+    for row in rows:
+        series[row["predictor"]].append(
+            {
+                "x": x(row["predicted"]),
+                "y": y(row["observed"]),
+                "r": round(max(3.0, min(9.0, 1.5 + row["n"] ** 0.5 / 3)), 1),
+                "predicted": row["predicted"],
+                "observed": row["observed"],
+                "n": row["n"],
+            }
+        )
+    ticks = [{"label": f"{t}", "x": x(t / 100), "y": y(t / 100)} for t in range(0, 101, 20)]
+    return {
+        "size": _CHART_SIZE,
+        "pad": _CHART_PAD,
+        "far": _CHART_SIZE - _CHART_PAD,
+        "diagonal": {"x1": x(0), "y1": y(0), "x2": x(1), "y2": y(1)},
+        "series": series,
+        "ticks": ticks,
+    }
+
+
 def create_app(
     service: PredictorService,
     fixtures: pd.DataFrame | None = None,
     today: date | None = None,
+    prediction_log: pd.DataFrame | None = None,
 ) -> FastAPI:
-    """``fixtures``: calendario de ``load_fixtures`` (opcional); ``today`` solo para pruebas."""
+    """``fixtures``: calendario de ``load_fixtures`` (opcional); ``prediction_log``: registro de
+    predicciones de ``read_log`` (opcional); ``today`` solo para pruebas."""
     app = FastAPI(title="Match Predictor", docs_url="/api/docs", redoc_url=None)
     templates = Jinja2Templates(directory=str(TEMPLATES))
     templates.env.filters.update(
@@ -80,6 +119,7 @@ def create_app(
             "triple": _triple,
         }
     )
+    log_summary = summarize(prediction_log, service.raw) if prediction_log is not None else None
     entries = service.predict_fixtures(fixtures) if fixtures is not None else None
     reference_day = today or date.today()
     outcome_names = {"home": "Local", "draw": "Empate", "away": "Visitante"}
@@ -140,6 +180,13 @@ def create_app(
     def fixtures_page(request: Request, division: str = "", team: str = ""):
         return page(request, "fixtures.html", fixture_context(division, team))
 
+    @app.get("/registro", response_class=HTMLResponse)
+    def log_page(request: Request):
+        context = {"summary": log_summary, "outcome_names": outcome_names}
+        if log_summary and log_summary["calibration"]:
+            context["chart"] = _calibration_chart(log_summary["calibration"])
+        return page(request, "log.html", context)
+
     # --- API JSON --------------------------------------------------------------------------
     @app.get("/health")
     def health():
@@ -173,5 +220,9 @@ def create_app(
             "latest_date": context["latest"],
             "stale": context["stale"],
         }
+
+    @app.get("/api/registro")
+    def api_log():
+        return log_summary or {"total": 0, "settled": 0, "pending": 0, "gap": None}
 
     return app
