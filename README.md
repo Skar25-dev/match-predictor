@@ -4,9 +4,14 @@ Predictor de resultados de fútbol (1X2) para **La Liga** y **Segunda División*
 "acertar quinielas", sino practicar un flujo de ML serio sobre datos reales: validación
 temporal sin fuga de información, probabilidades calibradas y comparación contra el mercado.
 
-> **Estado:** en construcción. Ahora mismo están hechos la **carga y limpieza de datos**, la
-> **descarga automática**, el **análisis por equipo** y la infraestructura (tests, lint, Docker, CI).
-> Aún no hay modelo.
+**Demo:** <https://match-predictor-r2tr.onrender.com> (plan gratuito: el primer acceso puede tardar
+cerca de un minuto en despertar el servidor).
+
+> **Estado:** funcional. Elo entre temporadas y divisiones, regresión logística con Elo y tiros a
+> puerta, backtesting temporal frente a las cuotas del mercado, web con la jornada (modelo junto
+> al mercado), registro diario de predicciones fijadas antes de cada partido, MLflow y despliegue.
+> **Resultado honesto:** el modelo no supera al mercado (log-loss 1,0177 frente a 1,0011 en 5
+> temporadas de backtest); el proyecto mide esa distancia en lugar de ocultarla.
 
 ## 🗺️ Hoja de ruta
 
