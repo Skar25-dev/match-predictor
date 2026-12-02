@@ -20,3 +20,5 @@ made_on,mode,division,date,home_team,away_team,model,p_home,p_draw,p_away,market
 2026-11-27,live,SP2,2026-11-29,Almeria,Sp Gijon,elo_sot,0.5955,0.2607,0.1438,avg,0.5527,0.2465,0.2009
 2026-11-27,live,SP2,2026-11-30,Oviedo,Celta B,elo_sot,0.5396,0.2751,0.1852,avg,0.6206,0.2177,0.1617
 2026-11-27,live,SP1,2026-11-30,Espanol,Getafe,elo_sot,0.4927,0.2701,0.2373,avg,0.4551,0.2995,0.2454
+2026-12-02,live,SP1,2026-12-02,Sociedad,Real Madrid,elo_sot,0.1554,0.2646,0.58,avg,0.1617,0.1811,0.6572
+2026-12-02,live,SP1,2026-12-02,Barcelona,Ath Madrid,elo_sot,0.632,0.2341,0.1338,avg,0.6778,0.1723,0.1499
