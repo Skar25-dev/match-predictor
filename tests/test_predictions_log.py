@@ -478,7 +478,7 @@ def test_compare_models_ignores_rows_missing_any_prediction_and_handles_none():
 
     table = plog.compare_models(pd.concat([complete, no_goals, no_odds], ignore_index=True))
 
-    assert (table["partidos"] == 30).all()
+    assert (table["partidos"] == 30).all() and len(table) == 5
     assert plog.compare_models(no_goals).empty
 
 
@@ -501,3 +501,17 @@ def test_report_prints_goals_model_comparison_when_available(tmp_path, capsys, r
 
 def test_compare_models_with_a_log_that_lacks_the_goals_columns_is_empty():
     assert plog.compare_models(_paired(30, 0.6, 0.5, 0.7).drop(columns=plog.GOALS_COLUMNS)).empty
+
+
+def test_blend_row_uses_the_fixed_equal_average_of_elo_and_goals():
+    # goles da 0,6 al resultado y Elo 0,5: la mezcla 50/50 da 0,55
+    table = plog.compare_models(_paired(90, 0.6, 0.5, 0.7)).set_index("comparacion")
+
+    assert table.loc["mezcla 50/50 − Elo", "diferencia"] == pytest.approx(math.log(0.5 / 0.55))
+    assert table.loc["mezcla 50/50 − mercado", "diferencia"] == pytest.approx(math.log(0.7 / 0.55))
+    assert table.loc["mezcla 50/50 − Elo", "a"] == pytest.approx(-math.log(0.55))
+    # -log es convexa: la mezcla nunca pierde más que la media de sus dos componentes
+    assert (
+        table.loc["mezcla 50/50 − Elo", "a"]
+        <= (table.loc["goles − Elo", "a"] + table.loc["goles − Elo", "b"]) / 2 + 1e-12
+    )

@@ -531,4 +531,6 @@ def test_log_page_shows_goals_model_comparison_only_when_the_log_has_it(log_setu
         "goles − Elo",
         "goles − mercado",
         "Elo − mercado",
+        "mezcla 50/50 − Elo",
+        "mezcla 50/50 − mercado",
     }

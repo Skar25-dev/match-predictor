@@ -247,7 +247,8 @@ python -m matchpredictor.evaluation.backtest --data data/raw                 # i
 python -m matchpredictor.evaluation.backtest --data data/raw --sensitivity   # variantes
 ```
 
-`record` y `replay` guardan también su predicción en el registro (columnas `g_*`) y `report` y
+El backtest incluye también `mezcla_50_50` (media a partes iguales de Elo con tiros y goles, con pesos
+fijados de antemano, no ajustados). `record` y `replay` guardan también su predicción en el registro (columnas `g_*`) y `report` y
 `/registro` comparan goles frente a Elo y frente al mercado con intervalo de confianza. Los
 hiperparámetros por defecto (semivida de un año, ventana de tres) se fijaron de antemano y
 `--sensitivity` enseña cuánto cambian los resultados con otros valores.
