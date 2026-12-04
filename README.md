@@ -32,6 +32,7 @@ cerca de un minuto en despertar el servidor).
 - [x] Registro de experimentos con MLflow (opcional, `--track`)
 - [x] Actualización diaria: una GitHub Action guarda las predicciones en `data/live_predictions.csv`
 - [x] Despliegue público en Render (plan gratuito, Docker)
+- [x] Modelo de goles (Dixon-Coles) comparado con el Elo y el mercado
 - [ ] PostgreSQL (solo si el registro crece lo bastante para justificarlo)
 
 ## 📊 Datos
@@ -232,6 +233,24 @@ incluye, así que cada commit del registro redespliega la demo). Como `record` n
 cada predicción queda fijada con la información disponible el primer día que apareció en el
 calendario. El resumen de cada ejecución muestra la comparación con el mercado. GitHub
 desactiva las ejecuciones programadas tras 60 días sin actividad en el repositorio.
+
+### 🥅 Modelo de goles (Dixon-Coles)
+
+Segundo modelo, independiente del Elo: cada equipo tiene un ataque y una defensa, los goles de
+cada lado siguen una Poisson y de los marcadores sale el 1X2 (`matchpredictor/models/poisson.py`).
+Se ajusta por división, con más peso a los partidos recientes, regularización hacia el equipo
+medio y la corrección de marcadores bajos de Dixon-Coles. Los recién ascendidos cuentan como
+equipo medio, una limitación conocida.
+
+```bash
+python -m matchpredictor.evaluation.backtest --data data/raw                 # incluye goles_dc
+python -m matchpredictor.evaluation.backtest --data data/raw --sensitivity   # variantes
+```
+
+`record` y `replay` guardan también su predicción en el registro (columnas `g_*`) y `report` y
+`/registro` comparan goles frente a Elo y frente al mercado con intervalo de confianza. Los
+hiperparámetros por defecto (semivida de un año, ventana de tres) se fijaron de antemano y
+`--sensitivity` enseña cuánto cambian los resultados con otros valores.
 
 ### 🔬 Registro de experimentos (MLflow)
 

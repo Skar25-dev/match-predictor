@@ -113,7 +113,7 @@ def track_backtest(predictions: pd.DataFrame, seasons: Sequence[str]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     from matchpredictor.data import load_all
     from matchpredictor.features import add_form_features, compute_elo
-    from matchpredictor.models import EloLogit, FeatureLogit, FrequencyBaseline
+    from matchpredictor.models import DixonColes, EloLogit, FeatureLogit, FrequencyBaseline
 
     parser = argparse.ArgumentParser(description="Backtesting temporal de la línea base")
     parser.add_argument("--data", default="data/raw", help="directorio con los CSV")
@@ -121,20 +121,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--track", action="store_true", help="registra el resultado en MLflow (mlruns/)"
     )
+    parser.add_argument(
+        "--sensitivity",
+        action="store_true",
+        help="añade variantes del modelo de goles (semivida, regularización) para ver su efecto",
+    )
     args = parser.parse_args(argv)
 
     games, _ = compute_elo(load_all(args.data))
     games = add_form_features(games)
     seasons = complete_seasons(games)[-args.last :]
-    predictions = run_backtest(
-        games,
-        {
-            "frecuencias": FrequencyBaseline,
-            "elo_logit": EloLogit,
-            "elo_sot": lambda: FeatureLogit(["elo_diff", "form_sot_diff"]),
-        },
-        test_seasons=seasons,
-    )
+    models = {
+        "frecuencias": FrequencyBaseline,
+        "elo_logit": EloLogit,
+        "elo_sot": lambda: FeatureLogit(["elo_diff", "form_sot_diff"]),
+        "goles_dc": DixonColes,
+    }
+    if args.sensitivity:
+        for half_life in (180, 730):
+            models[f"goles_dc_semivida{half_life}"] = lambda h=half_life: DixonColes(
+                half_life_days=h
+            )
+        for ridge in (2.0, 12.0):
+            models[f"goles_dc_ridge{ridge:g}"] = lambda r=ridge: DixonColes(ridge=r)
+        models["goles_dc_sin_rho"] = lambda: DixonColes(use_rho=False)
+    predictions = run_backtest(games, models, test_seasons=seasons)
     pd.set_option("display.width", 120)
     print(f"Temporadas de test: {', '.join(seasons)} (entrenando siempre solo con las anteriores)")
     for title, by in (

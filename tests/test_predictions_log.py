@@ -373,3 +373,131 @@ def test_summarize_with_nothing_settled(raw):
 
     assert summary["settled"] == 0 and summary["gap"] is None and summary["recent"] == []
     assert summary["pending"] == len(_live_log(raw))
+
+
+# --- Modelo de goles en el registro ------------------------------------------------------------
+def test_live_log_includes_goals_model_probabilities_only_when_asked(raw):
+    service = PredictorService(raw)
+    fixtures = __import__("tests.synthetic", fromlist=["x"]).synthetic_fixtures(raw)
+
+    without = plog.entries_to_log(service.predict_fixtures(fixtures), "2030-01-01")
+    with_goals = plog.entries_to_log(
+        service.predict_fixtures(fixtures, with_goals_model=True), "2030-01-01"
+    )
+
+    assert without[plog.GOALS_COLUMNS].isna().all().all()
+    assert with_goals[plog.GOALS_COLUMNS].notna().all().all()
+    assert with_goals[plog.GOALS_COLUMNS].sum(axis=1).tolist() == pytest.approx([1.0] * 3, abs=3e-4)
+    # no es la misma predicción que la del modelo principal
+    assert not with_goals["g_home"].equals(with_goals["p_home"])
+
+
+def test_old_log_files_without_goals_columns_still_load_and_extend(tmp_path, raw):
+    old = _live_log(raw).drop(columns=plog.GOALS_COLUMNS)
+    path = tmp_path / "old.csv"
+    old.to_csv(path, index=False)
+
+    loaded = plog.read_log(path)
+    assert list(loaded.columns) == plog.LOG_COLUMNS and loaded["g_home"].isna().all()
+
+    extra = _live_log(raw).iloc[:1].assign(home_team="OTRO", g_home=0.4, g_draw=0.3, g_away=0.3)
+    assert plog.append_to_log(path, extra) == 1
+    reread = plog.read_log(path)
+    assert len(reread) == len(old) + 1 and reread["g_home"].notna().sum() == 1
+
+
+def test_replay_and_cli_record_store_goals_model_predictions(tmp_path, raw):
+    from tests.synthetic import write_as_csvs
+
+    since = raw["date"].sort_values().iloc[len(raw) * 4 // 5].date().isoformat()
+    log = plog.replay(raw, since)
+    assert log[plog.GOALS_COLUMNS].notna().all().all()
+
+    data = tmp_path / "raw"
+    data.mkdir()
+    write_as_csvs(raw, data)
+    fixtures = tmp_path / "fixtures.csv"
+    day = (raw["date"].max() + pd.Timedelta(days=9)).strftime("%d/%m/%Y")
+    fixtures.write_text(
+        f"Div,Date,Time,HomeTeam,AwayTeam,B365H,B365D,B365A\nSP1,{day},20:00,T01,T02,2,3.4,3.8\n"
+    )
+    out = tmp_path / "log.csv"
+
+    assert (
+        plog.main(["record", "--data", str(data), "--fixtures", str(fixtures), "--log", str(out)])
+        == 0
+    )
+    stored = plog.read_log(out)
+
+    assert len(stored) == 1 and stored[plog.GOALS_COLUMNS].notna().all().all()
+
+
+def _paired(n, goals_on_result, elo_on_result, market_on_result):
+    def triple(on_result, result):
+        other = (1 - on_result) / 2
+        return [on_result if result == o else other for o in ("H", "D", "A")]
+
+    results = ["H", "D", "A"] * (n // 3)
+    rows = []
+    for r in results:
+        e, g, m = (triple(p, r) for p in (elo_on_result, goals_on_result, market_on_result))
+        rows.append(
+            dict(
+                result=r,
+                p_home=e[0],
+                p_draw=e[1],
+                p_away=e[2],
+                g_home=g[0],
+                g_draw=g[1],
+                g_away=g[2],
+                m_home=m[0],
+                m_draw=m[1],
+                m_away=m[2],
+            )  # fmt: skip
+        )
+    return pd.DataFrame(rows)
+
+
+def test_compare_models_reports_signed_differences_with_intervals():
+    # goles da 0,6 al resultado, Elo 0,5 y mercado 0,7 (en todos los partidos)
+    table = plog.compare_models(_paired(90, 0.6, 0.5, 0.7)).set_index("comparacion")
+
+    assert table.loc["goles − Elo", "diferencia"] == pytest.approx(math.log(0.5 / 0.6))
+    assert table.loc["goles − mercado", "diferencia"] == pytest.approx(math.log(0.7 / 0.6))
+    assert table.loc["Elo − mercado", "diferencia"] == pytest.approx(math.log(0.7 / 0.5))
+    assert table.loc["goles − Elo", "diferencia"] < 0  # el modelo de goles es mejor que el Elo
+    assert table.loc["goles − Elo", "ic95_alto"] < 0  # y sin ruido: todos los partidos iguales
+    assert (table["partidos"] == 90).all()
+    assert table.loc["goles − Elo", "a"] == pytest.approx(-math.log(0.6))
+
+
+def test_compare_models_ignores_rows_missing_any_prediction_and_handles_none():
+    complete = _paired(30, 0.6, 0.5, 0.7)
+    no_goals = _paired(30, 0.6, 0.5, 0.7).assign(g_home=None, g_draw=None, g_away=None)
+    no_odds = _paired(30, 0.6, 0.5, 0.7).assign(m_home=None)
+
+    table = plog.compare_models(pd.concat([complete, no_goals, no_odds], ignore_index=True))
+
+    assert (table["partidos"] == 30).all()
+    assert plog.compare_models(no_goals).empty
+
+
+def test_report_prints_goals_model_comparison_when_available(tmp_path, capsys, raw):
+    from tests.synthetic import write_as_csvs
+
+    data = tmp_path / "raw"
+    data.mkdir()
+    write_as_csvs(raw, data)
+    since = raw["date"].sort_values().iloc[len(raw) * 4 // 5].date().isoformat()
+    base = ["--data", str(data), "--log", str(tmp_path / "log.csv")]
+    plog.main(["replay", *base, "--since", since])
+    capsys.readouterr()
+
+    plog.main(["report", *base])
+
+    out = capsys.readouterr().out
+    assert "Modelo de goles" in out and "goles − Elo" in out and "Elo − mercado" in out
+
+
+def test_compare_models_with_a_log_that_lacks_the_goals_columns_is_empty():
+    assert plog.compare_models(_paired(30, 0.6, 0.5, 0.7).drop(columns=plog.GOALS_COLUMNS)).empty

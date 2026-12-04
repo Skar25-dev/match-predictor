@@ -41,7 +41,11 @@ LOG_COLUMNS = [
     "m_home",
     "m_draw",
     "m_away",
+    "g_home",
+    "g_draw",
+    "g_away",
 ]
+GOALS_COLUMNS = ["g_home", "g_draw", "g_away"]
 _KEY = ["date", "home_team", "away_team"]
 # Los partidos futuros solo tienen cuotas de apertura: en la repetición se descartan las de cierre.
 _CLOSING_ODDS = ("b365c", "avgc", "psc")
@@ -54,6 +58,7 @@ def entries_to_log(entries: list[dict], made_on: str, mode: str = "live") -> pd.
         if entry["error"] is not None:
             continue
         probs, market = entry["probabilities"], entry["market"] or {}
+        goals = entry.get("goals_model") or {}
         rows.append(
             {
                 "made_on": made_on,
@@ -70,6 +75,9 @@ def entries_to_log(entries: list[dict], made_on: str, mode: str = "live") -> pd.
                 "m_home": market.get("home"),
                 "m_draw": market.get("draw"),
                 "m_away": market.get("away"),
+                "g_home": goals.get("home"),
+                "g_draw": goals.get("draw"),
+                "g_away": goals.get("away"),
             }
         )
     return pd.DataFrame(rows, columns=LOG_COLUMNS)
@@ -79,7 +87,8 @@ def read_log(path: str | Path) -> pd.DataFrame:
     path = Path(path)
     if not path.exists():
         return pd.DataFrame(columns=LOG_COLUMNS)
-    return pd.read_csv(path, dtype={"made_on": "string", "date": "string"})
+    log = pd.read_csv(path, dtype={"made_on": "string", "date": "string"})
+    return log.reindex(columns=LOG_COLUMNS)  # los registros antiguos no tienen el modelo de goles
 
 
 def append_to_log(path: str | Path, new: pd.DataFrame) -> int:
@@ -175,6 +184,56 @@ def gap_table(
     return pd.DataFrame(rows)
 
 
+def _paired_interval(diff: np.ndarray, n_boot: int, seed: int) -> tuple[float, float]:
+    rng = np.random.default_rng(seed)
+    samples = rng.integers(0, len(diff), size=(n_boot, len(diff)))
+    means = diff[samples].mean(axis=1)
+    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
+def compare_models(settled: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> pd.DataFrame:
+    """Modelo de goles frente al modelo principal (Elo) y al mercado, en los mismos partidos.
+
+    Solo cuentan los partidos con las tres predicciones. Cada fila es una diferencia de log-loss
+    (``a`` menos ``b``; negativa = ``a`` es mejor) con su intervalo del 95 % por bootstrap.
+    """
+    columns = [*PROB_COLUMNS, "m_home", "m_draw", "m_away", *GOALS_COLUMNS]
+    common = settled.dropna(subset=[c for c in columns if c in settled.columns])
+    if common.empty or not set(columns) <= set(settled.columns):
+        return pd.DataFrame(
+            columns=["comparacion", "partidos", "a", "b", "diferencia", "ic95_bajo", "ic95_alto"]
+        )
+    outcome = common["result"].map({"H": 0, "D": 1, "A": 2}).to_numpy()
+    rows_idx = np.arange(len(common))
+
+    def losses(cols: list[str]) -> np.ndarray:
+        taken = common[cols].to_numpy(dtype=float)[rows_idx, outcome]
+        return -np.log(np.clip(taken, 1e-15, 1))
+
+    elo = losses(PROB_COLUMNS)
+    goals = losses(GOALS_COLUMNS)
+    market = losses(["m_home", "m_draw", "m_away"])
+    rows = []
+    for name, a, b in (
+        ("goles − Elo", goals, elo),
+        ("goles − mercado", goals, market),
+        ("Elo − mercado", elo, market),
+    ):
+        low, high = _paired_interval(a - b, n_boot, seed)
+        rows.append(
+            {
+                "comparacion": name,
+                "partidos": len(common),
+                "a": float(a.mean()),
+                "b": float(b.mean()),
+                "diferencia": float((a - b).mean()),
+                "ic95_bajo": low,
+                "ic95_alto": high,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def calibration_table(settled: pd.DataFrame, n_bins: int = 10) -> pd.DataFrame:
     """Calibración del modelo y del mercado: probabilidad dicha frente a frecuencia observada.
 
@@ -222,6 +281,7 @@ def summarize(log: pd.DataFrame, raw: pd.DataFrame, recent: int = 15) -> dict:
         "comparable": len(comparable),
         "gap": None,
         "calibration": [],
+        "goals_comparison": [],
         "recent": [],
         "first_date": None,
         "last_date": None,
@@ -239,6 +299,7 @@ def summarize(log: pd.DataFrame, raw: pd.DataFrame, recent: int = 15) -> dict:
             "high": float(row["ic95_alto"]),
         }
         summary["calibration"] = calibration_table(comparable).to_dict("records")
+        summary["goals_comparison"] = compare_models(settled).to_dict("records")
     column = {"H": "p_home", "D": "p_draw", "A": "p_away"}
     market_column = {"H": "m_home", "D": "m_draw", "A": "m_away"}
     for _, match in (
@@ -294,7 +355,7 @@ def replay(raw: pd.DataFrame, since: str, step_days: int = 7) -> pd.DataFrame:
             fixtures = block.reindex(
                 columns=[c for c in FIXTURE_COLUMNS if not c.startswith(_CLOSING_ODDS)]
             )
-            entries = PredictorService(history).predict_fixtures(fixtures)
+            entries = PredictorService(history).predict_fixtures(fixtures, with_goals_model=True)
             pieces.append(
                 entries_to_log(entries, made_on=block_start.date().isoformat(), mode="replay")
             )
@@ -307,6 +368,17 @@ def track_report(settled: pd.DataFrame) -> str:
     from matchpredictor.tracking import log_run
 
     row = gap_table(settled).iloc[0]
+    goals = compare_models(settled)
+    extra = {}
+    if not goals.empty:
+        by_name = goals.set_index("comparacion")
+        extra = {
+            "goals.log_loss": by_name.loc["goles − Elo", "a"],
+            "goals_minus_elo": by_name.loc["goles − Elo", "diferencia"],
+            "goals_minus_elo_ci_low": by_name.loc["goles − Elo", "ic95_bajo"],
+            "goals_minus_elo_ci_high": by_name.loc["goles − Elo", "ic95_alto"],
+            "goals_matches": float(by_name.loc["goles − Elo", "partidos"]),
+        }
     modes = ",".join(sorted(settled["mode"].unique()))
     return log_run(
         run_name=f"registro {settled['date'].min()}..{settled['date'].max()}",
@@ -322,6 +394,7 @@ def track_report(settled: pd.DataFrame) -> str:
             "gap_ci_low": row["ic95_bajo"],
             "gap_ci_high": row["ic95_alto"],
             "matches": float(row["partidos"]),
+            **extra,
         },
         tags={"kind": "prediction-log"},
     )
@@ -348,7 +421,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not Path(args.fixtures).exists():
             print(f"No existe {args.fixtures}. Descárgalo con: ... download --fixtures")
             return 1
-        entries = PredictorService(raw).predict_fixtures(load_fixtures(args.fixtures))
+        entries = PredictorService(raw).predict_fixtures(
+            load_fixtures(args.fixtures), with_goals_model=True
+        )
         today = pd.Timestamp.today().date().isoformat()
         added = append_to_log(args.log, entries_to_log(entries, made_on=today))
         print(f"{added} predicciones nuevas guardadas en {args.log} ({len(entries)} en calendario)")
@@ -371,6 +446,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(gap_table(settled, by).round(4).to_string(index=False))
         pending = len(read_log(args.log)) - len(settled)
         print(f"\nPartidos con resultado: {len(settled)} | pendientes de jugarse: {pending}")
+        comparison = compare_models(settled)
+        if not comparison.empty:
+            print("\nModelo de goles (Dixon-Coles) frente al Elo y al mercado; log-loss, a − b:")
+            print(comparison.round(4).to_string(index=False))
         if args.track:
             run_id = track_report(settled)
             print(f"Registrado en MLflow (run {run_id})")

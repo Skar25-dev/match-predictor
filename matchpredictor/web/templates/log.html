@@ -39,6 +39,24 @@
   {% endif %}
   {% endif %}
 
+  {% if summary.goals_comparison %}
+  <div class="card scroll">
+    <h2>Modelo de goles (Dixon-Coles) en pruebas</h2>
+    <p class="note" style="margin-top:0">Un segundo modelo, basado en los goles que mete y encaja cada
+      equipo, que se guarda junto al principal para compararlos con los mismos partidos. Diferencia de
+      log-loss «a − b»: negativa significa que <b>a</b> lo hace mejor.</p>
+    <table>
+      <tr><th class="l">Comparación</th><th>Partidos</th><th>a</th><th>b</th><th>Diferencia</th>
+          <th>IC 95 %</th></tr>
+      {% for r in summary.goals_comparison %}
+      <tr><td class="l">{{ r.comparacion }}</td><td>{{ r.partidos }}</td><td>{{ r.a | dec(3) }}</td>
+          <td>{{ r.b | dec(3) }}</td><td>{{ r.diferencia | signed(3) }}</td>
+          <td>{{ r.ic95_bajo | signed(3) }} a {{ r.ic95_alto | signed(3) }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
   {% if chart %}
   <div class="card">
     <h2>Calibración</h2>

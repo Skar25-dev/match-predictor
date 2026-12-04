@@ -511,3 +511,24 @@ def test_calibration_chart_puts_perfect_predictions_on_the_diagonal():
         below["x"] - diag["x1"]
     )  # por debajo (y crece hacia abajo)
     assert diag["y1"] > diag["y2"]  # la diagonal sube hacia la derecha
+
+
+def test_log_page_shows_goals_model_comparison_only_when_the_log_has_it(log_setup):
+    raw, log = log_setup
+    service = PredictorService(raw)
+
+    with_goals = " ".join(
+        TestClient(create_app(service, prediction_log=log)).get("/registro").text.split()
+    )
+    old = log.assign(g_home=None, g_draw=None, g_away=None)
+    without = TestClient(create_app(service, prediction_log=old)).get("/registro").text
+
+    assert "Modelo de goles (Dixon-Coles) en pruebas" in with_goals
+    assert "goles − Elo" in with_goals and "goles − mercado" in with_goals
+    assert "Dixon-Coles" not in without
+    data = TestClient(create_app(service, prediction_log=log)).get("/api/registro").json()
+    assert {r["comparacion"] for r in data["goals_comparison"]} == {
+        "goles − Elo",
+        "goles − mercado",
+        "Elo − mercado",
+    }
