@@ -112,6 +112,31 @@ def test_cli_runs_end_to_end(tmp_path, capsys, games):
 
     out = capsys.readouterr().out
     assert "2023-24" in out and "2022-23" in out
-    for model in ("frecuencias", "elo_logit", "elo_sot", "market"):
+    for model in ("frecuencias", "elo_logit", "elo_sot", "goles_dc", "market"):
         assert model in out
     assert "GLOBAL" in out and "POR DIVISIÓN" in out
+
+
+def test_cli_sensitivity_adds_goal_model_variants(tmp_path, capsys, games):
+    write_as_csvs(games, tmp_path)
+
+    assert main(["--data", str(tmp_path), "--last", "2", "--sensitivity"]) == 0
+
+    out = capsys.readouterr().out
+    for variant in ("goles_dc_semivida180", "goles_dc_semivida730", "goles_dc_ridge2",
+                    "goles_dc_ridge12", "goles_dc_sin_rho"):  # fmt: skip
+        assert variant in out
+
+
+def test_goal_model_in_backtest_never_sees_the_test_season_goals(games):
+    from matchpredictor.models import DixonColes
+
+    seasons = ["2023-24"]
+    baseline = run_backtest(games, {"dc": DixonColes}, seasons, include_market=False)
+    tampered = games.copy()
+    mask = tampered["season"] == "2023-24"
+    tampered.loc[mask, ["home_goals", "away_goals"]] = [9, 0]
+
+    after = run_backtest(tampered, {"dc": DixonColes}, seasons, include_market=False)
+
+    assert baseline[["p_home", "p_draw", "p_away"]].equals(after[["p_home", "p_draw", "p_away"]])

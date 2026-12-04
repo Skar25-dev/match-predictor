@@ -7,6 +7,8 @@ JSON.
 
 from __future__ import annotations
 
+from functools import cached_property
+
 import numpy as np
 import pandas as pd
 
@@ -20,7 +22,7 @@ from matchpredictor.analysis import (
 )
 from matchpredictor.evaluation.metrics import market_probabilities
 from matchpredictor.features import add_form_features, compute_elo, current_form
-from matchpredictor.models import EloLogit, FeatureLogit
+from matchpredictor.models import DixonColes, EloLogit, FeatureLogit
 
 DIVISIONS = ("SP1", "SP2")
 #: features del modelo: diferencia de Elo y de tiros a puerta recientes (ver evaluation.backtest)
@@ -164,14 +166,34 @@ class PredictorService:
         }
 
     # --- calendario ----------------------------------------------------------------------
-    def predict_fixtures(self, fixtures: pd.DataFrame) -> list[dict]:
+    @cached_property
+    def goals_model(self) -> DixonColes:
+        """Modelo de goles (Dixon-Coles) con todos los resultados; se ajusta al pedirlo."""
+        return DixonColes().fit(self.raw)
+
+    def _goals_probabilities(self, home: str, away: str, division: str) -> dict | None:
+        match = pd.DataFrame({"division": [division], "home_team": [home], "away_team": [away]})
+        try:
+            probs = self.goals_model.predict_proba(match).iloc[0]
+        except ValueError:
+            return None
+        return {
+            "home": round(float(probs["p_home"]), 4),
+            "draw": round(float(probs["p_draw"]), 4),
+            "away": round(float(probs["p_away"]), 4),
+        }
+
+    def predict_fixtures(
+        self, fixtures: pd.DataFrame, with_goals_model: bool = False
+    ) -> list[dict]:
         """Predicción y cuotas del mercado de cada partido del calendario aún sin resultado.
 
         Se saltan los partidos que ya están en los datos de resultados. Si un equipo no tiene
         historial (p. ej. recién llegado de Segunda B) el partido aparece con ``error`` en lugar
         de probabilidades. ``market`` son las cuotas del mercado sin margen (media de apertura
         si existe, y si no Bet365), y ``biggest_gap`` la mayor diferencia entre modelo y mercado
-        en puntos porcentuales.
+        en puntos porcentuales. Con ``with_goals_model`` cada partido incluye además
+        ``goals_model`` con la predicción del modelo de goles (para compararlo con el principal).
         """
         played = set(
             zip(self.raw["date"], self.raw["home_team"], self.raw["away_team"], strict=True)
@@ -192,6 +214,7 @@ class PredictorService:
                 "market": None,
                 "market_source": None,
                 "biggest_gap": None,
+                "goals_model": None,
                 "error": None,
             }
             try:
@@ -204,6 +227,10 @@ class PredictorService:
                 continue
             entry["model"] = result["model"]
             entry["probabilities"] = result["probabilities"]
+            if with_goals_model:
+                entry["goals_model"] = self._goals_probabilities(
+                    fixture["home_team"], fixture["away_team"], fixture["division"]
+                )
             prices = market.loc[index]
             if prices[["p_home", "p_draw", "p_away"]].notna().all():
                 entry["market"] = {

@@ -93,3 +93,22 @@ def test_report_track_logs_the_gap_with_its_interval(tmp_path, monkeypatch, caps
     assert metrics["gap"] == pytest.approx(metrics["model.log_loss"] - metrics["market.log_loss"])
     assert metrics["gap_ci_low"] <= metrics["gap"] <= metrics["gap_ci_high"]
     assert run.data.tags["kind"] == "prediction-log"
+
+
+def test_report_track_includes_goals_model_metrics_when_present(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"file:{tmp_path / 'mlruns'}")
+    raw = add_shots(synthetic_raw_two_divisions())
+    since = raw["date"].sort_values().iloc[len(raw) * 4 // 5].date().isoformat()
+    settled = plog.settle(plog.replay(raw, since), raw)
+
+    run_id = plog.track_report(settled)
+
+    metrics = (
+        mlflow.tracking.MlflowClient(f"file:{tmp_path / 'mlruns'}").get_run(run_id).data.metrics
+    )
+    assert (
+        metrics["goals_minus_elo_ci_low"]
+        <= metrics["goals_minus_elo"]
+        <= metrics["goals_minus_elo_ci_high"]
+    )
+    assert metrics["goals.log_loss"] > 0 and metrics["goals_matches"] > 0

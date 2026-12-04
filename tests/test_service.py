@@ -343,3 +343,21 @@ def test_fixtures_use_the_division_of_the_fixture(service, raw):
 
     assert sp2["probabilities"] == direct["probabilities"]
     assert len(synthetic_fixtures(raw)) == 4
+
+
+def test_goals_model_predictions_are_optional_and_valid(service, raw):
+    from tests.synthetic import synthetic_fixtures
+
+    fixtures = synthetic_fixtures(raw)
+
+    plain = service.predict_fixtures(fixtures)
+    with_goals = service.predict_fixtures(fixtures, with_goals_model=True)
+
+    assert all(e["goals_model"] is None for e in plain)
+    known = [e for e in with_goals if e["error"] is None]
+    assert known and all(
+        sum(e["goals_model"].values()) == pytest.approx(1, abs=3e-4) for e in known
+    )
+    assert next(e for e in with_goals if e["error"])["goals_model"] is None  # equipo desconocido
+    # el modelo principal no cambia por pedir el de goles
+    assert [e["probabilities"] for e in plain] == [e["probabilities"] for e in with_goals]
