@@ -113,7 +113,7 @@ def track_backtest(predictions: pd.DataFrame, seasons: Sequence[str]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     from matchpredictor.data import load_all
     from matchpredictor.features import add_form_features, compute_elo
-    from matchpredictor.models import DixonColes, EloLogit, FeatureLogit, FrequencyBaseline
+    from matchpredictor.models import Blend, DixonColes, EloLogit, FeatureLogit, FrequencyBaseline
 
     parser = argparse.ArgumentParser(description="Backtesting temporal de la línea base")
     parser.add_argument("--data", default="data/raw", help="directorio con los CSV")
@@ -136,6 +136,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "elo_logit": EloLogit,
         "elo_sot": lambda: FeatureLogit(["elo_diff", "form_sot_diff"]),
         "goles_dc": DixonColes,
+        # mezcla fijada de antemano: mitad Elo con tiros, mitad goles; sin ajustar pesos
+        "mezcla_50_50": lambda: Blend([FeatureLogit(["elo_diff", "form_sot_diff"]), DixonColes()]),
     }
     if args.sensitivity:
         for half_life in (180, 730):

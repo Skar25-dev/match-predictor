@@ -192,7 +192,7 @@ def _paired_interval(diff: np.ndarray, n_boot: int, seed: int) -> tuple[float, f
 
 
 def compare_models(settled: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> pd.DataFrame:
-    """Modelo de goles frente al modelo principal (Elo) y al mercado, en los mismos partidos.
+    """Modelo de goles y mezcla 50/50 frente al modelo principal (Elo) y al mercado.
 
     Solo cuentan los partidos con las tres predicciones. Cada fila es una diferencia de log-loss
     (``a`` menos ``b``; negativa = ``a`` es mejor) con su intervalo del 95 % por bootstrap.
@@ -213,11 +213,17 @@ def compare_models(settled: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> 
     elo = losses(PROB_COLUMNS)
     goals = losses(GOALS_COLUMNS)
     market = losses(["m_home", "m_draw", "m_away"])
+    blend_probs = (
+        common[PROB_COLUMNS].to_numpy(dtype=float) + common[GOALS_COLUMNS].to_numpy(dtype=float)
+    ) / 2
+    blend = -np.log(np.clip(blend_probs[rows_idx, outcome], 1e-15, 1))  # 50/50, pesos fijos
     rows = []
     for name, a, b in (
         ("goles − Elo", goals, elo),
         ("goles − mercado", goals, market),
         ("Elo − mercado", elo, market),
+        ("mezcla 50/50 − Elo", blend, elo),
+        ("mezcla 50/50 − mercado", blend, market),
     ):
         low, high = _paired_interval(a - b, n_boot, seed)
         rows.append(
